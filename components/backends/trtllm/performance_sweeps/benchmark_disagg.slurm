@@ -1,6 +1,17 @@
 #!/bin/bash
 # SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+
+# CW worked llama 70b cmd sample
+# sbatch --output=/home/rogliu/dynamo-benchmark/trtllm/250919/dynamo/components/backends/trtllm/performance_sweeps/%j_log.out --error=/home/rogliu/dynamo-benchmark/trtllm/250919/dynamo/components/backends/trtllm/performance_sweeps/%j_log.err --gpus-per-node 8 --nodes=2  --time=01:00:00 --partition=batch --account=general_perflab --job-name=dynamo-new-trtllm benchmark_disagg.slurm 1 8 1 8448 false 1 8 64 128 false 0.8 0 0 '32 64' 1 1 dynamo_disagg /lustre/fsw/portfolios/coreai/projects/coreai_dlalgo_ci/artifacts/model/deepseek-r1_distill-llama_70b_pyt/safetensors_mode-instruct/hf-1772b07-bf16/ DeepSeek-R1-distill-70b nvcr.io/nvidia/ai-dynamo/tensorrtllm-runtime:0.5.0 128 128 8
+
+# CW WIP DS-R1 cmd sample
+# sbatch --output=/home/rogliu/dynamo-benchmark/trtllm/250919/dynamo/components/backends/trtllm/performance_sweeps/%j_log.out --error=/home/rogliu/dynamo-benchmark/trtllm/250919/dynamo/components/backends/trtllm/performance_sweeps/%j_log.err --gpus-per-node 8 --nodes=4  --time=01:00:00 --partition=batch --account=general_perflab --job-name=dynamo-new-trtllm benchmark_disagg.slurm 1 16 1 8448 true 1 16 64 128 false 0.7 0 0 '32 64' 2 2 dynamo_disagg /lustre/fsw/portfolios/coreai/projects/coreai_dlalgo_ci/artifacts/model/deepseek-r1_pyt/safetensors_mode-instruct/hf-56d4cbb-nim_fp8 DeepSeek-R1-FP8 nvcr.io/nvidia/ai-dynamo/tensorrtllm-runtime:0.5.0 128 128 8
+
+# ptyche worked cmd sample
+# sbatch --output=./%j_log.out --error=./%j_log.err --nodes=4  --time=00:30:00 --partition=36x2-a01r --account=general_perflab --job-name=dynamo-new-trtllm benchmark_disagg.slurm 2 4 1 8448 true 2 4 64 128 true 0.7 0 0 '32 64' 2 2 dynamo_disagg /lustre/fsw/general_perflab/rogliu/gcn/builds/HuggingFace_Models_nvidia_DeepSeek_R1_0528_FP4_2/  DeepSeek-R1-FP4 nvcr.io/nvidia/ai-dynamo/tensorrtllm-runtime:0.5.1-rc0.pre3 128 128 4
+
+set -x
 MULTI_ROUND="${MULTI_ROUND:-8}"
 
 # set MOUNT_DIR
@@ -26,19 +37,21 @@ gen_gpu_memory_fraction=${11}
 eplb_num_slots=${12}
 mtp_size=${13}
 concurrency_list=${14}
-gen_nodes=${15}
-kind=${16}
-model_path=${17}
-served_model_name=${18}
-image=${19}
-isl=${20}
-osl=${21}
+ctx_nodes=${15}
+gen_nodes=${16}
+kind=${17}
+model_path=${18}
+served_model_name=${19}
+image=${20}
+isl=${21}
+osl=${22}
+num_gpus_per_node=${23}
 
 ctx_max_seq_len=$((${isl} + 203))
 gen_max_seq_len=$((${isl} + ${osl} + 203))
 
 WORK_DIR=${MOUNT_DIR}
-LOG_DIR=$WORK_DIR/${kind}-bm-${isl}-${osl}
+LOG_DIR=$WORK_DIR/${kind}-bm-${isl}-${osl}-${SLURM_JOB_ID}
 SCRIPTS_DIR=${WORK_DIR}/
 set_clock_cmd="bash ${SCRIPTS_DIR}/set_clock.sh"
 mkdir -p ${LOG_DIR}
@@ -66,7 +79,7 @@ mkdir -p ${artifacts_dir}
 
 
 # Set clock
-srun ${set_clock_cmd}
+# srun ${set_clock_cmd}
 
 container_mounts=${MOUNT_DIR}:${MOUNT_DIR},${model_path}:${model_path}
 
@@ -140,8 +153,6 @@ cleanup_and_exit() {
 srun -l --container-name=${CONTAINER_NAME} \
         --container-mounts=${container_mounts} \
         --mpi=pmix --overlap -N 1 -n 1 \
-	--oversubscribe \
-	--overlap \
 	--container-env ETCD_ENDPOINTS,NATS_SERVER,HEAD_NODE_IP,HEAD_NODE \
         -w ${nodes[0]} \
         bash ${SCRIPTS_DIR}/scripts/start_frontend.sh &> ${full_logdir}/output_server.log &
@@ -160,18 +171,24 @@ echo "Prefill Count: $PREFILL_COUNT"
 
 # start the prefill workers
 prefill_pids=()
+num_ctx_nodes=$((ctx_nodes/num_ctx_servers))
 for ((i=1; i<=PREFILL_COUNT; i++)); do
   echo "Running Prefill Worker: ${i}"
-  node_idx=$((i-1))
-  echo "Running Prefill Nodes: ${nodes[node_idx]}"
+  # Calculate ntasks and nodes for prefill: each node has 8 GPUs, so nodes = ceil(ctx_tp_size/8)
+  prefill_node_list=()
+  for ((j=0; j<num_ctx_nodes; j++)); do
+    node_idx=$((node_idx + (i-1)*num_ctx_nodes + j))
+    prefill_node_list+=("${nodes[node_idx]}")
+  done
+  prefill_nodes_csv=$(IFS=, ; echo "${prefill_node_list[*]}")
+  echo "Running Prefill Nodes: ${prefill_nodes_csv}"
   srun -l --container-name=${CONTAINER_NAME} \
       --container-mounts=${container_mounts} \
-      --mpi=pmix --overlap -w ${nodes[node_idx]} \
-      --oversubscribe \
-      --overlap \
-      --ntasks 4 \
-      --nodes 1 \
-      bash ${SCRIPTS_DIR}/scripts/start_disagg_worker.sh ${full_logdir}/prefill_config.yaml "${enable_pdl}" ${ctx_gpus} ${nsys_on} ${served_model_name} ${model_path} 'prefill' &> ${full_logdir}/output_workers.log &
+      --mpi=pmix --overlap -w ${prefill_nodes_csv} \
+      --ntasks ${ctx_tp_size} \
+      --ntasks-per-node ${num_gpus_per_node} \
+      --nodes ${num_ctx_nodes} \
+      bash ${SCRIPTS_DIR}/scripts/start_disagg_worker.sh ${full_logdir}/prefill_config.yaml "${enable_pdl}" ${ctx_gpus} ${nsys_on} ${served_model_name} ${model_path} 'prefill' &> ${full_logdir}/prefill_workers_${SLURM_NODEID}_${SLURMD_NODENAME}.log &
   prefill_pids+=($!)
   echo "$!" >> "$PID_FILE"
 done
@@ -184,7 +201,7 @@ fi
 echo "Decode Count: $DECODE_COUNT"
 
 num_gen_nodes=$((gen_nodes/num_gen_servers))
-decode_start_idx=$PREFILL_COUNT
+decode_start_idx=$((ctx_nodes))
 for ((i=1; i<=DECODE_COUNT; i++)); do
   echo "Running Decode Worker: ${i}"
   decode_node_list=()
@@ -200,16 +217,16 @@ for ((i=1; i<=DECODE_COUNT; i++)); do
       -w ${decode_nodes_csv} \
       --nodes ${num_gen_nodes} \
       --ntasks $gen_tp_size \
-      --oversubscribe \
+      --ntasks-per-node ${num_gpus_per_node} \
       --overlap \
-      bash ${SCRIPTS_DIR}/scripts/start_disagg_worker.sh ${full_logdir}/decode_config.yaml "${enable_pdl}" ${ctx_gpus} ${nsys_on} ${served_model_name} ${model_path} 'decode' &> ${full_logdir}/output_workers.log &
+      bash ${SCRIPTS_DIR}/scripts/start_disagg_worker.sh ${full_logdir}/decode_config.yaml "${enable_pdl}" ${ctx_gpus} ${nsys_on} ${served_model_name} ${model_path} 'decode' &> ${full_logdir}/decode_workers_${SLURM_NODEID}_${SLURMD_NODENAME}.log &
   echo "$!" >> "$PID_FILE"
 done
 
 total_gpus=$((ctx_gpus + gen_gpus))
 
 # start the loadgen
-srun -l --container-name=${CONTAINER_NAME} \
+srun -l --container-image=nvcr.io/nvidia/tritonserver:25.08-py3-sdk \
         --container-mounts=${container_mounts},${artifacts_dir}:${artifacts_dir} \
         --mpi=pmix --overlap -N 1 -n 1 \
 	-w ${nodes[0]} \
@@ -217,3 +234,4 @@ srun -l --container-name=${CONTAINER_NAME} \
 
 
 # Cleanup will be handled by the EXIT trap
+set +x

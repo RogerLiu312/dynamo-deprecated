@@ -7,7 +7,7 @@ set -e
 set -u
 trap 'echo "Error occurred at line $LINENO"; exit 1' ERR
 
-WAIT_TIME=300
+WAIT_TIME=60
 
 model=$1
 multi_round=$2
@@ -55,7 +55,7 @@ config_file=${log_path}/config.yaml
 
 
 # install genai-perf
-pip install genai-perf
+# pip install genai-perf
 
 # Create artifacts root directory if it doesn't exist
 if [ ! -d "${artifacts_dir}" ]; then
@@ -67,8 +67,8 @@ port=8000
 
 echo "Hostname: ${hostname}, Port: ${port}"
 
-apt update
-apt install curl
+# apt update
+# apt install curl
 
 
 # try client
@@ -146,7 +146,7 @@ curl -v  -w "%{http_code}" "${hostname}:${port}/v1/chat/completions" \
   "max_tokens": 30
 }'
 
-cp ${log_path}/output_workers.log ${log_path}/workers_start.log
+# cp ${log_path}/output_workers.log ${log_path}/workers_start.log
 echo "Starting benchmark..."
 for concurrency in ${concurrency_list}; do
     concurrency=$((concurrency * num_gen_servers))
@@ -180,8 +180,8 @@ for concurrency in ${concurrency_list}; do
     	-H 'Authorization: Bearer NOT USED' \
     	-H 'Accept: text/event-stream'
     echo "Benchmark with concurrency ${concurrency} done"
-    do_get_logs ${log_path}/output_workers.log ${log_path}/concurrency_${concurrency}
-    echo -n "" > ${log_path}/output_workers.log
+    # do_get_logs ${log_path}/output_workers.log ${log_path}/concurrency_${concurrency}
+    # echo -n "" > ${log_path}/output_workers.log
 done
 
 

@@ -178,22 +178,13 @@ def gen_config_file(
         worker_start_port: Start port for workers
         server_port: Server port
     """
-    gen_cuda_graph_batch_sizes = [
-        1,
-        2,
-        4,
-        8,
-        16,
-        32,
-        64,
-        128,
-        256,
-        512,
-        768,
-        1024,
-        2048,
-        gen_batch_size,
-    ]
+    gen_cuda_graph_batch_sizes = []
+    val = 1
+    while val <= gen_batch_size:
+        gen_cuda_graph_batch_sizes.append(val)
+        val *= 2
+    if gen_cuda_graph_batch_sizes[-1] != gen_batch_size:
+        gen_cuda_graph_batch_sizes.append(gen_batch_size)
 
     gen_moe_backend = "CUTLASS"
     if gen_tp_size >= 16 and gen_enable_attention_dp:
