@@ -209,7 +209,9 @@ def gen_config_file(
         },
         "cache_transceiver_config": {
             "max_tokens_in_buffer": cache_transceiver_max_num_tokens,
-            "backend": "default",
+            "backend": (
+                "default" if ctx_tp_size >= 8 else "DEFAULT"
+            ),  # GB200 uses CAPITAL
         },
     }
 
@@ -236,7 +238,9 @@ def gen_config_file(
         },
         "cache_transceiver_config": {
             "max_tokens_in_buffer": cache_transceiver_max_num_tokens,
-            "backend": "default",
+            "backend": (
+                "default" if ctx_tp_size >= 8 else "DEFAULT"
+            ),  # GB200 uses CAPITAL
         },
         "stream_interval": 20,
     }
